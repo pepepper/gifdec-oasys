@@ -4,22 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-
 #define MIN(A, B) ((A) < (B) ? (A) : (B))
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
 
 typedef struct Entry {
-    uint16_t length;
-    uint16_t prefix;
-    uint8_t  suffix;
+    unsigned short length;
+    unsigned short prefix;
+    unsigned char  suffix;
 } Entry;
 
 typedef struct Table {
@@ -28,40 +19,37 @@ typedef struct Table {
     Entry *entries;
 } Table;
 
-static uint16_t
+static unsigned short
 read_num(int fd)
 {
-    uint8_t bytes[2];
+    unsigned char bytes[2];
 
-    read(fd, bytes, 2);
-    return bytes[0] + (((uint16_t) bytes[1]) << 8);
+    fread(bytes, 2, 1, fd);
+    return bytes[0] + (((unsigned short) bytes[1]) << 8);
 }
 
 gd_GIF *
 gd_open_gif(const char *fname)
 {
-    int fd;
-    uint8_t sigver[3];
-    uint16_t width, height, depth;
-    uint8_t fdsz, bgidx, aspect;
+    FILE *fd;
+    unsigned char sigver[3];
+    unsigned short width, height, depth;
+    unsigned char fdsz, bgidx, aspect;
     int i;
-    uint8_t *bgcolor;
+    unsigned char *bgcolor;
     int gct_sz;
     gd_GIF *gif;
 
-    fd = open(fname, O_RDONLY);
-    if (fd == -1) return NULL;
-#ifdef _WIN32
-    setmode(fd, O_BINARY);
-#endif
+    fd = fopen(fname, "rb");
+    if (fd == NULL) return NULL;
     /* Header */
-    read(fd, sigver, 3);
+    read(sigver, 3, 1, fd);
     if (memcmp(sigver, "GIF", 3) != 0) {
         fprintf(stderr, "invalid signature\n");
         goto fail;
     }
     /* Version */
-    read(fd, sigver, 3);
+    fread(sigver, 3, 1, fd);
     if (memcmp(sigver, "89a", 3) != 0) {
         fprintf(stderr, "invalid version\n");
         goto fail;
@@ -70,7 +58,7 @@ gd_open_gif(const char *fname)
     width  = read_num(fd);
     height = read_num(fd);
     /* FDSZ */
-    read(fd, &fdsz, 1);
+    fread(&fdsz, 1, 1, fd);
     /* Presence of GCT */
     if (!(fdsz & 0x80)) {
         fprintf(stderr, "no global color table\n");
@@ -82,9 +70,9 @@ gd_open_gif(const char *fname)
     /* GCT Size */
     gct_sz = 1 << ((fdsz & 0x07) + 1);
     /* Background Color Index */
-    read(fd, &bgidx, 1);
+    fread(&bgidx, 1, 1, fd);
     /* Aspect Ratio */
-    read(fd, &aspect, 1);
+    fread(&aspect, 1, 1, fd);
     /* Create gd_GIF Structure. */
     gif = calloc(1, sizeof(*gif));
     if (!gif) goto fail;
@@ -94,7 +82,7 @@ gd_open_gif(const char *fname)
     gif->depth  = depth;
     /* Read GCT */
     gif->gct.size = gct_sz;
-    read(fd, gif->gct.colors, 3 * gif->gct.size);
+    fread(gif->gct.colors, 3 * gif->gct.size, 1, fd);
     gif->palette = &gif->gct;
     gif->bgindex = bgidx;
     gif->frame = calloc(4, width * height);
@@ -109,10 +97,10 @@ gd_open_gif(const char *fname)
     if (bgcolor[0] || bgcolor[1] || bgcolor [2])
         for (i = 0; i < gif->width * gif->height; i++)
             memcpy(&gif->canvas[i*3], bgcolor, 3);
-    gif->anim_start = lseek(fd, 0, SEEK_CUR);
+    gif->anim_start = fseek(fd, 0, SEEK_CUR);
     goto ok;
 fail:
-    close(fd);
+    fclose(fd);
     return 0;
 ok:
     return gif;
@@ -121,11 +109,11 @@ ok:
 static void
 discard_sub_blocks(gd_GIF *gif)
 {
-    uint8_t size;
+    unsigned char size;
 
     do {
-        read(gif->fd, &size, 1);
-        lseek(gif->fd, size, SEEK_CUR);
+        fread(&size, 1, 1, gif->fd);
+        fseek(gif->fd, size, SEEK_CUR);
     } while (size);
 }
 
@@ -133,24 +121,24 @@ static void
 read_plain_text_ext(gd_GIF *gif)
 {
     if (gif->plain_text) {
-        uint16_t tx, ty, tw, th;
-        uint8_t cw, ch, fg, bg;
+        unsigned short tx, ty, tw, th;
+        unsigned char cw, ch, fg, bg;
         off_t sub_block;
-        lseek(gif->fd, 1, SEEK_CUR); /* block size = 12 */
+        fseek(gif->fd, 1, SEEK_CUR); /* block size = 12 */
         tx = read_num(gif->fd);
         ty = read_num(gif->fd);
         tw = read_num(gif->fd);
         th = read_num(gif->fd);
-        read(gif->fd, &cw, 1);
-        read(gif->fd, &ch, 1);
-        read(gif->fd, &fg, 1);
-        read(gif->fd, &bg, 1);
-        sub_block = lseek(gif->fd, 0, SEEK_CUR);
+        fread(&cw, 1, 1, gif->fd);
+        fread(&ch, 1, 1, gif->fd);
+        fread(&fg, 1, 1, gif->fd);
+        fread(&bg, 1, 1, gif->fd);
+        sub_block = fseek(gif->fd, 0, SEEK_CUR);
         gif->plain_text(gif, tx, ty, tw, th, cw, ch, fg, bg);
-        lseek(gif->fd, sub_block, SEEK_SET);
+        fseek(gif->fd, sub_block, SEEK_SET);
     } else {
         /* Discard plain text metadata. */
-        lseek(gif->fd, 13, SEEK_CUR);
+        fseek(gif->fd, 13, SEEK_CUR);
     }
     /* Discard plain text sub-blocks. */
     discard_sub_blocks(gif);
@@ -159,27 +147,27 @@ read_plain_text_ext(gd_GIF *gif)
 static void
 read_graphic_control_ext(gd_GIF *gif)
 {
-    uint8_t rdit;
+    unsigned char rdit;
 
     /* Discard block size (always 0x04). */
-    lseek(gif->fd, 1, SEEK_CUR);
-    read(gif->fd, &rdit, 1);
+    fseek(gif->fd, 1, SEEK_CUR);
+    fread(&rdit, 1, 1, gif->fd);
     gif->gce.disposal = (rdit >> 2) & 3;
     gif->gce.input = rdit & 2;
     gif->gce.transparency = rdit & 1;
     gif->gce.delay = read_num(gif->fd);
-    read(gif->fd, &gif->gce.tindex, 1);
+    fread(&gif->gce.tindex, 1, 1, gif->fd);
     /* Skip block terminator. */
-    lseek(gif->fd, 1, SEEK_CUR);
+    fseek(gif->fd, 1, SEEK_CUR);
 }
 
 static void
 read_comment_ext(gd_GIF *gif)
 {
     if (gif->comment) {
-        off_t sub_block = lseek(gif->fd, 0, SEEK_CUR);
+        off_t sub_block = fseek(gif->fd, 0, SEEK_CUR);
         gif->comment(gif);
-        lseek(gif->fd, sub_block, SEEK_SET);
+        fseek(gif->fd, sub_block, SEEK_SET);
     }
     /* Discard comment sub-blocks. */
     discard_sub_blocks(gif);
@@ -192,21 +180,21 @@ read_application_ext(gd_GIF *gif)
     char app_auth_code[3];
 
     /* Discard block size (always 0x0B). */
-    lseek(gif->fd, 1, SEEK_CUR);
+    fseek(gif->fd, 1, SEEK_CUR);
     /* Application Identifier. */
-    read(gif->fd, app_id, 8);
+    fread(app_id, 8, 1, gif->fd);
     /* Application Authentication Code. */
-    read(gif->fd, app_auth_code, 3);
+    fread(app_auth_code, 3, 1, gif->fd);
     if (!strncmp(app_id, "NETSCAPE", sizeof(app_id))) {
         /* Discard block size (0x03) and constant byte (0x01). */
-        lseek(gif->fd, 2, SEEK_CUR);
+        fseek(gif->fd, 2, SEEK_CUR);
         gif->loop_count = read_num(gif->fd);
         /* Skip block terminator. */
-        lseek(gif->fd, 1, SEEK_CUR);
+        fseek(gif->fd, 1, SEEK_CUR);
     } else if (gif->application) {
-        off_t sub_block = lseek(gif->fd, 0, SEEK_CUR);
+        off_t sub_block = fseek(gif->fd, 0, SEEK_CUR);
         gif->application(gif, app_id, app_auth_code);
-        lseek(gif->fd, sub_block, SEEK_SET);
+        fseek(gif->fd, sub_block, SEEK_SET);
         discard_sub_blocks(gif);
     } else {
         discard_sub_blocks(gif);
@@ -216,9 +204,9 @@ read_application_ext(gd_GIF *gif)
 static void
 read_ext(gd_GIF *gif)
 {
-    uint8_t label;
+    unsigned char label;
 
-    read(gif->fd, &label, 1);
+    fread(&label, 1, 1, gif->fd);
     switch (label) {
     case 0x01:
         read_plain_text_ext(gif);
@@ -258,7 +246,7 @@ new_table(int key_size)
  *  +1 if key size must be incremented after this addition
  *  -1 if could not realloc table */
 static int
-add_entry(Table **tablep, uint16_t length, uint16_t prefix, uint8_t suffix)
+add_entry(Table **tablep, unsigned short length, unsigned short prefix, unsigned char suffix)
 {
     Table *table = *tablep;
     if (table->nentries == table->bulk) {
@@ -275,13 +263,13 @@ add_entry(Table **tablep, uint16_t length, uint16_t prefix, uint8_t suffix)
     return 0;
 }
 
-static uint16_t
-get_key(gd_GIF *gif, int key_size, uint8_t *sub_len, uint8_t *shift, uint8_t *byte)
+static unsigned short
+get_key(gd_GIF *gif, int key_size, unsigned char *sub_len, unsigned char *shift, unsigned char *byte)
 {
     int bits_read;
     int rpad;
     int frag_size;
-    uint16_t key;
+    unsigned short key;
 
     key = 0;
     for (bits_read = 0; bits_read < key_size; bits_read += frag_size) {
@@ -289,15 +277,15 @@ get_key(gd_GIF *gif, int key_size, uint8_t *sub_len, uint8_t *shift, uint8_t *by
         if (rpad == 0) {
             /* Update byte. */
             if (*sub_len == 0) {
-                read(gif->fd, sub_len, 1); /* Must be nonzero! */
+                fread(sub_len, 1, 1, gif->fd); /* Must be nonzero! */
                 if (*sub_len == 0)
                     return 0x1000;
             }
-            read(gif->fd, byte, 1);
+            fread(byte, 1, 1, gif->fd);
             (*sub_len)--;
         }
         frag_size = MIN(key_size - bits_read, 8 - rpad);
-        key |= ((uint16_t) ((*byte) >> rpad)) << bits_read;
+        key |= ((unsigned short) ((*byte) >> rpad)) << bits_read;
     }
     /* Clear extra bits to the left. */
     key &= (1 << key_size) - 1;
@@ -332,24 +320,24 @@ interlaced_line_index(int h, int y)
 static int
 read_image_data(gd_GIF *gif, int interlace)
 {
-    uint8_t sub_len, shift, byte;
+    unsigned char sub_len, shift, byte;
     int init_key_size, key_size, table_is_full;
     int frm_off, frm_size, str_len, i, p, x, y;
-    uint16_t key, clear, stop;
+    unsigned short key, clear, stop;
     int ret;
     Table *table;
     Entry entry;
     off_t start, end;
 
-    read(gif->fd, &byte, 1);
+    fread(&byte, 1, 1, gif->fd);
     key_size = (int) byte;
     if (key_size < 2 || key_size > 8)
         return -1;
     
-    start = lseek(gif->fd, 0, SEEK_CUR);
+    start = fseek(gif->fd, 0, SEEK_CUR);
     discard_sub_blocks(gif);
-    end = lseek(gif->fd, 0, SEEK_CUR);
-    lseek(gif->fd, start, SEEK_SET);
+    end = fseek(gif->fd, 0, SEEK_CUR);
+    fseek(gif->fd, start, SEEK_SET);
     clear = 1 << key_size;
     stop = clear + 1;
     table = new_table(key_size);
@@ -400,8 +388,8 @@ read_image_data(gd_GIF *gif, int interlace)
     }
     free(table);
     if (key == stop)
-        read(gif->fd, &sub_len, 1); /* Must be zero! */
-    lseek(gif->fd, end, SEEK_SET);
+        fread(&sub_len, 1, 1, gif->fd); /* Must be zero! */
+    fseek(gif->fd, end, SEEK_SET);
     return 0;
 }
 
@@ -410,7 +398,7 @@ read_image_data(gd_GIF *gif, int interlace)
 static int
 read_image(gd_GIF *gif)
 {
-    uint8_t fisrz;
+    unsigned char fisrz;
     int interlace;
 
     /* Image Descriptor. */
@@ -426,14 +414,14 @@ read_image(gd_GIF *gif)
     gif->fw = MIN(gif->fw, gif->width - gif->fx);
     gif->fh = MIN(gif->fh, gif->height - gif->fy);
     
-    read(gif->fd, &fisrz, 1);
+    fread(&fisrz, 1, 1, gif->fd);
     interlace = fisrz & 0x40;
     /* Ignore Sort Flag. */
     /* Local Color Table? */
     if (fisrz & 0x80) {
         /* Read LCT */
         gif->lct.size = 1 << ((fisrz & 0x07) + 1);
-        read(gif->fd, gif->lct.colors, 3 * gif->lct.size);
+        fread(gif->lct.colors, 3 * gif->lct.size, 1, gif->fd);
         gif->palette = &gif->lct;
     } else
         gif->palette = &gif->gct;
@@ -442,10 +430,10 @@ read_image(gd_GIF *gif)
 }
 
 static void
-render_frame_rect(gd_GIF *gif, uint8_t *buffer)
+render_frame_rect(gd_GIF *gif, unsigned char *buffer)
 {
     int i, j, k;
-    uint8_t index, *color;
+    unsigned char index, *color;
     i = gif->fy * gif->width + gif->fx;
     for (j = 0; j < gif->fh; j++) {
         for (k = 0; k < gif->fw; k++) {
@@ -462,7 +450,7 @@ static void
 dispose(gd_GIF *gif)
 {
     int i, j, k;
-    uint8_t *bgcolor;
+    unsigned char *bgcolor;
     switch (gif->gce.disposal) {
     case 2: /* Restore to background color. */
         bgcolor = &gif->palette->colors[gif->bgindex*3];
@@ -488,14 +476,14 @@ gd_get_frame(gd_GIF *gif)
     char sep;
 
     dispose(gif);
-    read(gif->fd, &sep, 1);
+    fread(&sep, 1, 1, gif->fd);
     while (sep != ',') {
         if (sep == ';')
             return 0;
         if (sep == '!')
             read_ext(gif);
         else return -1;
-        read(gif->fd, &sep, 1);
+        fread(&sep, 1, 1, gif->fd);
     }
     if (read_image(gif) == -1)
         return -1;
@@ -503,14 +491,14 @@ gd_get_frame(gd_GIF *gif)
 }
 
 void
-gd_render_frame(gd_GIF *gif, uint8_t *buffer)
+gd_render_frame(gd_GIF *gif, unsigned char *buffer)
 {
     memcpy(buffer, gif->canvas, gif->width * gif->height * 3);
     render_frame_rect(gif, buffer);
 }
 
 int
-gd_is_bgcolor(gd_GIF *gif, uint8_t color[3])
+gd_is_bgcolor(gd_GIF *gif, unsigned char color[3])
 {
     return !memcmp(&gif->palette->colors[gif->bgindex*3], color, 3);
 }
@@ -518,7 +506,7 @@ gd_is_bgcolor(gd_GIF *gif, uint8_t color[3])
 void
 gd_rewind(gd_GIF *gif)
 {
-    lseek(gif->fd, gif->anim_start, SEEK_SET);
+    fseek(gif->fd, gif->anim_start, SEEK_SET);
 }
 
 void
